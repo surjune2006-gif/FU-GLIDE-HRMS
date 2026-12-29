@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Edit employee' if employee else 'Add employee' }}{% endblock %}
+{% block page_heading %}{{ 'Edit employee' if employee else 'Add employee' }}{% endblock %}
+{% block content %}
+<div class="page-title-row"><div><span class="eyebrow">PEOPLE DIRECTORY</span><h1>{{ 'Update employee profile' if employee else 'Add a new employee' }}</h1><p>Capture the details needed to support your team.</p></div><a class="btn btn-outline-secondary" href="{{ url_for('employee_profile', employee_id=employee.id) if employee else url_for('employees') }}">← Back</a></div>
+<form method="post" enctype="multipart/form-data" class="form-card needs-validation" novalidate>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  {% set values = employee %}
+  <section class="form-section"><h2>Personal information</h2><p>Employee identity and contact details.</p><div class="form-grid">
+    <div><label class="form-label">Full name <b>*</b></label><input class="form-control" name="full_name" value="{{ employee.full_name if employee else '' }}" required></div>
+    <div><label class="form-label">Employee ID <b>*</b></label><input class="form-control" name="employee_code" value="{{ employee.employee_code if employee else '' }}" placeholder="e.g. FG-0001" maxlength="20" required><div class="form-hint">Enter your company-assigned ID. Must be unique (max 20 characters).</div></div>
+    <div><label class="form-label">Email address <b>*</b></label><input type="email" class="form-control" name="email" value="{{ employee.email if employee else '' }}" required></div>
+    <div><label class="form-label">Mobile number</label><input class="form-control" name="mobile" value="{{ employee.mobile if employee else '' }}"></div>
+    <div><label class="form-label">Date of birth</label><input type="date" class="form-control" name="date_of_birth" value="{{ employee.date_of_birth if employee and employee.date_of_birth else '' }}"></div>
+    <div><label class="form-label">Gender</label><select class="form-select" name="gender"><option value="">Select</option>{% for option in ['Female','Male','Non-binary','Prefer not to say'] %}<option {% if employee and employee.gender == option %}selected{% endif %}>{{ option }}</option>{% endfor %}</select></div>
+    <div><label class="form-label">Profile photo</label><input type="file" class="form-control" name="photo" accept=".jpg,.jpeg,.png,.webp"><div class="form-hint">JPG, PNG or WebP · max 5 MB</div></div>
+    <div class="span-2"><label class="form-label">Address</label><textarea class="form-control" name="address" rows="2">{{ employee.address if employee else '' }}</textarea></div>
+  </div></section>
+  <section class="form-section"><h2>Professional information</h2><p>Role, team, and reporting structure.</p><div class="form-grid">
+    <div><label class="form-label">Department</label><select class="form-select" name="department_id"><option value="">Select department</option>{% for department in departments %}<option value="{{ department.id }}" {% if employee and employee.department_id == department.id %}selected{% endif %}>{{ department.name }}</option>{% endfor %}</select></div>
+    <div><label class="form-label">Designation</label><input class="form-control" name="designation" value="{{ employee.designation if employee else '' }}"></div>
+    <div><label class="form-label">Joining date</label><input type="date" class="form-control" name="joining_date" value="{{ employee.joining_date if employee and employee.joining_date else '' }}"></div>
+    <div><label class="form-label">Employment type</label><select class="form-select" name="employment_type"><option value="">Select type</option>{% for option in ['Full-time','Part-time','Contract','Intern'] %}<option {% if employee and employee.employment_type == option %}selected{% endif %}>{{ option }}</option>{% endfor %}</select></div>
+    <div><label class="form-label">Reporting manager</label><select class="form-select" name="manager_id"><option value="">No manager assigned</option>{% for manager in managers %}<option value="{{ manager.id }}" {% if employee and employee.manager_id == manager.id %}selected{% endif %}>{{ manager.full_name }}</option>{% endfor %}</select></div>
+  </div></section>
+  <section class="form-section"><h2>Emergency & bank information</h2><p>Visible only to authorized HR and Admin staff.</p><div class="form-grid">
+    <div><label class="form-label">Bank name</label><input class="form-control" name="bank_name" value="{{ employee.bank_name if employee else '' }}"></div>
+    <div><label class="form-label">Bank account number</label><input class="form-control" name="bank_account" value="{{ employee.bank_account if employee else '' }}" autocomplete="off"></div>
+    <div><label class="form-label">Emergency contact name</label><input class="form-control" name="emergency_contact_name" value="{{ employee.emergency_contact_name if employee else '' }}"></div>
+    <div><label class="form-label">Emergency contact phone</label><input class="form-control" name="emergency_contact_phone" value="{{ employee.emergency_contact_phone if employee else '' }}"></div>
+  </div></section>
+  {% if not employee %}<section class="form-section"><h2>Employee portal (optional)</h2><p>Create a login account for the new employee.</p><div class="form-grid"><div><label class="form-label">Portal role</label><select class="form-select" name="account_role"><option>Employee</option><option>Manager</option></select></div><div><label class="form-label">Login username</label><input class="form-control" name="username" autocomplete="off"></div><div><label class="form-label">Temporary password</label><input type="password" class="form-control" name="password" minlength="12" autocomplete="new-password"><div class="form-hint">At least 12 characters. Leave both username and password blank to create the profile only.</div></div></div></section>{% endif %}
+  <div class="form-actions"><a class="btn btn-outline-secondary" href="{{ url_for('employees') }}">Cancel</a><button class="btn btn-primary">{{ 'Save changes' if employee else 'Create employee profile' }} <span>→</span></button></div>
+</form>
+{% endblock %}

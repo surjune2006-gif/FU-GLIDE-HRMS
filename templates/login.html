@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Sign in{% endblock %}
+{% block public_content %}
+<main class="login-page">
+  <div class="login-art"><a class="brand brand-light" href="#"><img class="brand-logo brand-logo-login" src="{{ url_for('static', filename='images/fuglide-logo.jpeg') }}" alt="FU-GLIDE Innovation Intelligence Network"></a><div class="login-message"><span class="eyebrow">EMPLOYEE EXPERIENCE, REIMAGINED</span><h1>Better work<br>starts with <em>people.</em></h1><p>Your people, payroll, and workplace — together in one thoughtful space.</p></div><div class="login-footer">FU-GLIDE Innovation Intelligence Network<br>Secure people operations portal</div></div>
+  <div class="login-panel"><div class="login-form-wrap"><span class="eyebrow text-purple">WELCOME BACK</span><h2>Sign in to your workspace</h2><p class="text-muted mb-4">Choose your portal and enter your account details.</p>
+    {% with messages = get_flashed_messages(with_categories=true) %}{% for category,message in messages %}<div class="alert alert-{{ category }}">{{ message }}</div>{% endfor %}{% endwith %}
+    <form method="post" class="needs-validation" novalidate><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label class="form-label" for="role">Portal</label><select class="form-select mb-3" id="role" name="role" required><option value="">Choose your portal</option>{% for role in roles %}<option>{{ role }}</option>{% endfor %}</select>
+      <label class="form-label" for="username">Username</label><input class="form-control mb-3" id="username" name="username" autocomplete="username" required>
+      <label class="form-label" for="password">Password</label><input class="form-control mb-4" type="password" id="password" name="password" autocomplete="current-password" required>
+      <button class="btn btn-primary w-100 btn-lg">Sign in <span class="ms-2">→</span></button>
+    </form><div class="login-security">🔒 &nbsp;Your information is protected with secure authentication.</div>
+  </div></div>
+</main>
+{% endblock %}

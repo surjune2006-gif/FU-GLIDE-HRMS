@@ -1,0 +1,172 @@
+{% extends "base.html" %}
+{% block title %}{{ certificate_title }}{% endblock %}
+{% block page_heading %}Employee Exit Management{% endblock %}
+{% block content %}
+<div class="page-title-row">
+  <div>
+    <a class="back-link" href="{{ url_for('exit_management') }}">← Back to Employee Exit Management</a>
+    <h1 class="mt-2">{{ certificate_title }}</h1>
+    <p>{{ certificate_description }}</p>
+  </div>
+</div>
+
+<section class="panel exit-certificate-panel">
+  <div class="panel-header">
+    <div>
+      <h2>Select an employee</h2>
+      <p>Only employees with saved termination records are available.</p>
+    </div>
+  </div>
+  {% if records %}
+  <form method="get" class="exit-employee-selector">
+    <label class="form-label" for="employee_id">Employee</label>
+    <select class="form-select" id="employee_id" name="employee_id" required>
+      <option value="">Choose employee</option>
+      {% for record in records %}
+      <option value="{{ record.employee_id }}" {% if selected_termination and selected_termination.employee_id == record.employee_id %}selected{% endif %}>
+        {{ record.employee.full_name }} · {{ record.employee.employee_code }} · Last day {{ record.last_working_date.strftime('%d %b %Y') }}
+      </option>
+      {% endfor %}
+    </select>
+    <button class="btn btn-primary" type="submit">Load employee details</button>
+  </form>
+  {% else %}
+  <div class="empty-state">There are no saved termination records yet. Complete the existing employee termination workflow first.</div>
+  {% endif %}
+</section>
+
+{% if selected_termination %}
+{% set employee = selected_termination.employee %}
+<section class="panel exit-certificate-panel">
+  <div class="panel-header">
+    <div>
+      <h2>Employee details</h2>
+      <p>Loaded from the existing employee and termination records.</p>
+    </div>
+    <span class="status-pill {{ 'status-green' if selected_termination.document_generation_status == 'Approved' else 'status-orange' }}">
+      {{ selected_termination.document_generation_status }}
+    </span>
+  </div>
+  <dl class="exit-employee-details">
+    <div><dt>Employee name</dt><dd>{{ employee.full_name }}</dd></div>
+    <div><dt>Employee ID</dt><dd>{{ employee.employee_code }}</dd></div>
+    <div><dt>Department</dt><dd>{{ employee.department.name if employee.department else 'Not recorded' }}</dd></div>
+    <div><dt>Designation</dt><dd>{{ employee.designation or 'Not recorded' }}</dd></div>
+    <div><dt>Date of joining</dt><dd>{{ employee.joining_date.strftime('%d %b %Y') if employee.joining_date else 'Not recorded' }}</dd></div>
+    <div><dt>Last working date</dt><dd>{{ selected_termination.last_working_date.strftime('%d %b %Y') }}</dd></div>
+  </dl>
+</section>
+
+{% if certificate_type == 'settlement' %}
+<section class="panel exit-certificate-panel">
+  <div class="panel-header">
+    <div><h2>Saved settlement details</h2><p>These are the HR-approved amounts stored with this termination record.</p></div>
+  </div>
+  {% if selected_termination.payment_status == 'Paid' %}
+  <div class="alert alert-warning">This settlement is marked Paid, so its saved amounts are locked here.</div>
+  <dl class="exit-employee-details">
+    <div><dt>Last month salary</dt><dd>INR {{ '{:,.2f}'.format(selected_termination.last_month_salary|float) }}</dd></div>
+    <div><dt>Leave encashment</dt><dd>INR {{ '{:,.2f}'.format(selected_termination.leave_encashment|float) }}</dd></div>
+    <div><dt>Other payments</dt><dd>INR {{ '{:,.2f}'.format(selected_termination.other_earnings|float) }}</dd></div>
+    <div><dt>Deductions</dt><dd>INR {{ '{:,.2f}'.format(selected_termination.deductions|float) }}</dd></div>
+    <div><dt>Gross amount</dt><dd>INR {{ '{:,.2f}'.format((selected_termination.last_month_salary + selected_termination.leave_encashment + selected_termination.other_earnings)|float) }}</dd></div>
+    <div><dt>Net settlement</dt><dd><strong>INR {{ '{:,.2f}'.format(selected_termination.settlement_amount|float) }}</strong></dd></div>
+    <div><dt>Payment date</dt><dd>{{ selected_termination.payment_date.strftime('%d %b %Y') if selected_termination.payment_date else 'Not recorded' }}</dd></div>
+    <div><dt>Payment status</dt><dd>{{ selected_termination.payment_status }}</dd></div>
+  </dl>
+  {% else %}
+  <form method="post" action="{{ url_for('exit_management_settlement') }}" id="exitSettlementForm" class="exit-settlement-form" data-confirm="Save these whole-rupee settlement amounts to the termination record and regenerate existing certificates as drafts?">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="employee_id" value="{{ employee.id }}">
+    <p class="exit-settlement-hint">Enter whole rupees only. Existing amounts with paise must be adjusted manually; the system will not round them.</p>
+    <div class="form-grid">
+      {% for field, label, amount in [
+        ('last_month_salary', 'Last month salary', selected_termination.last_month_salary),
+        ('leave_encashment', 'Leave encashment', selected_termination.leave_encashment),
+        ('other_earnings', 'Other payments', selected_termination.other_earnings),
+        ('settlement_deductions', 'Deductions', selected_termination.deductions)
+      ] %}
+      <div>
+        <label class="form-label" for="exit_{{ field }}">{{ label }} (INR)</label>
+        <input class="form-control integer-money-input exit-settlement-input" type="number" inputmode="numeric" id="exit_{{ field }}" name="{{ field }}" min="0" step="1" value="{{ amount }}" required>
+      </div>
+      {% endfor %}
+      <div class="exit-settlement-total">
+        <span>Gross amount <small>(salary + leave encashment + other payments)</small></span>
+        <strong id="exitGrossPreview">INR {{ '{:,.2f}'.format((selected_termination.last_month_salary + selected_termination.leave_encashment + selected_termination.other_earnings)|float) }}</strong>
+      </div>
+      <div class="exit-settlement-total exit-settlement-net">
+        <span>Net settlement <small>(gross amount − deductions)</small></span>
+        <strong id="exitNetPreview">INR {{ '{:,.2f}'.format((selected_termination.last_month_salary + selected_termination.leave_encashment + selected_termination.other_earnings - selected_termination.deductions)|float) }}</strong>
+      </div>
+      <div>
+        <label class="form-label">Payment date</label>
+        <div class="form-control-plaintext">{{ selected_termination.payment_date.strftime('%d %b %Y') if selected_termination.payment_date else 'Not recorded' }}</div>
+      </div>
+      <div>
+        <label class="form-label">Payment status</label>
+        <div class="form-control-plaintext">{{ selected_termination.payment_status }}</div>
+      </div>
+    </div>
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit">Save and recalculate</button>
+    </div>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+
+{% if certificate_type == 'clearance' %}
+<section class="panel exit-certificate-panel">
+  <div class="panel-header">
+    <div>
+      <h2>Clearance checklist</h2>
+      <p>Save verified statuses, remarks, and authorised signatory names. Printed signature lines remain blank for wet signatures.</p>
+    </div>
+  </div>
+  <form method="post" action="{{ url_for('exit_management_clearance') }}" class="exit-clearance-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="employee_id" value="{{ employee.id }}">
+    {% for section_key, section_label in clearance_sections %}
+    {% set item = clearance_items.get(section_key) %}
+    <fieldset class="exit-clearance-section">
+      <legend>{{ section_label }}</legend>
+      <div class="form-grid">
+        <div>
+          <label class="form-label" for="{{ section_key }}_status">Clearance status</label>
+          <select class="form-select" id="{{ section_key }}_status" name="{{ section_key }}_status" required>
+            {% for status in ['Pending', 'Cleared'] %}
+            <option value="{{ status }}" {% if item and item.status == status %}selected{% elif not item and status == 'Pending' %}selected{% endif %}>{{ status }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="form-label" for="{{ section_key }}_signatory">Authorised signatory name</label>
+          <input class="form-control" id="{{ section_key }}_signatory" name="{{ section_key }}_signatory" maxlength="120" value="{{ item.authorized_signatory if item and item.authorized_signatory else '' }}">
+        </div>
+        <div class="span-2">
+          <label class="form-label" for="{{ section_key }}_remarks">Remarks</label>
+          <textarea class="form-control" id="{{ section_key }}_remarks" name="{{ section_key }}_remarks" rows="2" maxlength="2000">{{ item.remarks if item and item.remarks else '' }}</textarea>
+        </div>
+      </div>
+    </fieldset>
+    {% endfor %}
+    <div class="form-actions">
+      <button class="btn btn-outline-secondary" type="submit">Save clearance details</button>
+    </div>
+  </form>
+</section>
+{% endif %}
+
+<section class="panel exit-certificate-panel">
+  <div class="panel-header">
+    <div><h2>PDF preview</h2><p>Generated from the saved employee and exit records.</p></div>
+  </div>
+  <div class="exit-certificate-actions">
+    <a class="btn btn-outline-secondary" target="_blank" rel="noopener" href="{{ url_for('exit_management_preview', certificate_type=certificate_type, employee_id=employee.id) }}">Open preview in new tab</a>
+    <a class="btn btn-primary" href="{{ url_for('exit_management_download', certificate_type=certificate_type, employee_id=employee.id) }}">Download PDF</a>
+  </div>
+  <iframe class="exit-certificate-preview" src="{{ url_for('exit_management_preview', certificate_type=certificate_type, employee_id=employee.id) }}" title="{{ certificate_title }} PDF preview"></iframe>
+</section>
+{% endif %}
+{% endblock %}

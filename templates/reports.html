@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}Reports{% endblock %}
+{% block page_heading %}People reports{% endblock %}
+{% block content %}
+<div class="page-title-row"><div><span class="eyebrow">INSIGHTS & EXPORTS</span><h1>People reports</h1><p>Review and export your company’s people data.</p></div><div class="button-row"><a class="btn btn-outline-secondary" href="{{ url_for('export_report', report_type=report_type, file_type='csv') }}">↓ Export CSV</a><a class="btn btn-primary" href="{{ url_for('export_report', report_type=report_type, file_type='xlsx') }}">↓ Export Excel</a></div></div>
+<nav class="report-tabs">{% for key,label in [('employees','Employee list'),('attendance','Attendance'),('salaries','Salary'),('leaves','Leave'),('departments','Departments')] %}<a class="{{ 'selected' if report_type == key else '' }}" href="{{ url_for('reports', type=key) }}">{{ label }}</a>{% endfor %}</nav>
+<section class="panel table-panel"><div class="panel-header"><div><h2>{{ report_type|title }} report</h2><p>{{ data|length }} records</p></div></div><div class="table-responsive"><table class="table align-middle"><thead><tr>{% for heading in headers %}<th>{{ heading }}</th>{% endfor %}</tr></thead><tbody>{% for row in data %}<tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>{% else %}<tr><td colspan="{{ headers|length }}"><div class="empty-state">No records are available in this report.</div></td></tr>{% endfor %}</tbody></table></div></section>
+{% endblock %}

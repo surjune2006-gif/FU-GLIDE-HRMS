@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Employees{% endblock %}
+{% block page_heading %}Employee directory{% endblock %}
+{% block content %}
+<div class="page-title-row"><div><span class="eyebrow">PEOPLE DIRECTORY</span><h1>Your people, at a glance.</h1><p>Manage employee profiles and team information.</p></div>{% if current_user.role in ['Admin','HR'] %}<a class="btn btn-primary" href="{{ url_for('employee_new') }}">＋ Add employee</a>{% endif %}</div>
+<section class="panel table-panel"><div class="table-toolbar"><form class="search-form" method="get"><span>⌕</span><input name="q" value="{{ request.args.get('q','') }}" placeholder="Search name or employee ID"><button class="btn btn-light">Search</button></form><span class="result-count">{{ employees|length }} team members</span></div>
+  <div class="table-responsive"><table class="table align-middle"><thead><tr><th>EMPLOYEE</th><th>EMPLOYEE ID</th><th>DEPARTMENT</th><th>DESIGNATION</th><th>JOINED</th><th>STATUS</th><th></th></tr></thead><tbody>
+  {% for employee in employees %}<tr><td><a class="employee-cell" href="{{ url_for('employee_profile', employee_id=employee.id) }}"><span class="avatar">{{ employee.full_name[:1]|upper }}</span><span><strong>{{ employee.full_name }}</strong><small>{{ employee.email }}</small></span></a></td><td><span class="code-chip">{{ employee.employee_code }}</span></td><td>{{ employee.department.name if employee.department else '—' }}</td><td>{{ employee.designation or '—' }}</td><td>{{ employee.joining_date.strftime('%d %b %Y') if employee.joining_date else '—' }}</td><td><span class="status-pill {{ 'status-green' if employee.active else 'status-gray' }}">{{ 'Active' if employee.active else 'Inactive' }}</span></td><td><a class="row-arrow" href="{{ url_for('employee_profile', employee_id=employee.id) }}">↗</a></td></tr>
+  {% else %}<tr><td colspan="7"><div class="empty-state">No employee records found. {% if current_user.role in ['Admin','HR'] %}<a href="{{ url_for('employee_new') }}">Add the first employee</a>{% endif %}</div></td></tr>{% endfor %}
+  </tbody></table></div>
+</section>
+{% endblock %}

@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+{% block title %}Exit certificates · {{ employee.full_name }}{% endblock %}
+{% block page_heading %}Exit certificates{% endblock %}
+{% block content %}
+<div class="page-title-row">
+  <div>
+    <a class="back-link" href="{{ url_for('employee_profile', employee_id=employee.id) }}">← Back to employee profile</a>
+    <h1 class="mt-2">Termination &amp; Exit Certificates</h1>
+    <p>{{ employee.full_name }} · {{ employee.employee_code }}</p>
+  </div>
+  <a class="btn btn-outline-secondary" href="{{ url_for('termination_documents_zip', employee_id=employee.id) }}">Download all as ZIP</a>
+</div>
+
+<section class="panel termination-documents">
+  <div class="panel-header">
+    <div>
+      <h2>Exit document set</h2>
+      <p>Reference {{ termination.reference_number }} · Last working day {{ termination.last_working_date.strftime('%d %b %Y') }}</p>
+    </div>
+    <span class="status-pill {{ 'status-green' if termination.document_generation_status == 'Approved' else 'status-orange' }}">{{ termination.document_generation_status }}</span>
+  </div>
+  <div class="termination-summary">
+    <span>Settlement amount</span>
+    <strong>INR {{ '{:,.2f}'.format(termination.settlement_amount|float) }}</strong>
+    <span>Payment: {{ termination.payment_status }}</span>
+  </div>
+
+  {% if can_manage %}
+  <section class="clearance-checklist">
+    <div class="panel-header">
+      <div>
+        <h2>Employee clearance checklist</h2>
+        <p>Only mark an item Cleared after the responsible department confirms it.</p>
+      </div>
+      <span class="status-pill {{ 'status-green' if clearance_complete else 'status-orange' }}">{{ 'All cleared' if clearance_complete else 'Pending clearance' }}</span>
+    </div>
+    <form method="post" action="{{ url_for('termination_update_clearance', termination_id=termination.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="form-grid">
+        {% for field, label in clearance_labels.items() %}
+        <div>
+          <label class="form-label" for="clearance-{{ field }}">{{ label }}</label>
+          <select class="form-select" id="clearance-{{ field }}" name="{{ field }}" required>
+            {% for status in ['Pending', 'Cleared'] %}
+            <option value="{{ status }}" {% if clearance_statuses[field] == status %}selected{% endif %}>{{ status }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        {% endfor %}
+        <div class="span-2">
+          <label class="form-label" for="clearance-notes">HR notes</label>
+          <textarea class="form-control" id="clearance-notes" name="notes" rows="2" maxlength="2000">{{ clearance.notes if clearance and clearance.notes else '' }}</textarea>
+        </div>
+      </div>
+      <div class="termination-confirm mt-3">
+        <label><input type="checkbox" name="confirm_clearances" value="yes" required> I verified these statuses with the responsible departments.</label>
+      </div>
+      <div class="form-actions">
+        <button class="btn btn-outline-secondary" type="submit">Save checklist &amp; refresh PDFs</button>
+      </div>
+    </form>
+  </section>
+  {% endif %}
+
+  <div class="termination-card-grid">
+    {% for document in termination.documents %}
+    <article class="termination-document-card">
+      <div class="termination-document-heading">
+        <div>
+          <h3>{% if document.document_type == 'settlement' %}Full &amp; Final Settlement Certificate{% elif document.document_type == 'experience' %}Experience Certificate{% elif document.document_type == 'clearance' %}Employee Clearance Certificate{% else %}Relieving Certificate{% endif %}</h3>
+          <small>Generated {{ document.generated_at.strftime('%d %b %Y %H:%M') if document.generated_at else '—' }}</small>
+        </div>
+        <span class="status-pill {{ 'status-green' if document.status == 'Approved' else 'status-orange' }}">{{ document.status }}</span>
+      </div>
+      <iframe class="termination-preview" src="{{ url_for('termination_document_preview', document_id=document.id) }}" title="{% if document.document_type == 'settlement' %}Full and final settlement certificate{% elif document.document_type == 'experience' %}Experience certificate{% elif document.document_type == 'clearance' %}Employee clearance certificate{% else %}Relieving certificate{% endif %} preview"></iframe>
+      <a class="btn btn-primary w-100" href="{{ url_for('termination_document_download', document_id=document.id) }}">Download PDF</a>
+    </article>
+    {% endfor %}
+  </div>
+
+  {% if can_manage %}
+  <div class="button-row termination-actions">
+    <form method="post" action="{{ url_for('termination_regenerate', termination_id=termination.id) }}" data-confirm="Regenerate all three exit PDFs using the saved employee and settlement data?">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn btn-outline-secondary" type="submit">Regenerate PDFs</button>
+    </form>
+    {% if termination.document_generation_status != 'Approved' %}
+    {% if not clearance_complete %}
+    <span class="clearance-approval-hint">Mark all checklist items Cleared before approval.</span>
+    {% else %}
+    <form method="post" action="{{ url_for('termination_approve', termination_id=termination.id) }}" data-confirm="Approve these documents? Confirm that the details have been reviewed.">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn btn-primary" type="submit">Approve documents</button>
+    </form>
+    {% endif %}
+    {% endif %}
+  </div>
+
+  {% if termination.audit_events %}
+  <details class="termination-audit">
+    <summary>Termination audit history</summary>
+    <div class="mini-list">
+      {% for event in termination.audit_events %}
+      <div><span>{{ event.created_at.strftime('%d %b %Y %H:%M') }} · {{ event.action|replace('_', ' ')|title }} · {{ event.actor.username }}</span><small>{{ event.details }}</small></div>
+      {% endfor %}
+    </div>
+  </details>
+  {% endif %}
+  {% endif %}
+</section>
+{% endblock %}

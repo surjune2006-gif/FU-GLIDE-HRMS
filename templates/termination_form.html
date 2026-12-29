@@ -1,0 +1,141 @@
+{% extends "base.html" %}
+{% block title %}Terminate employee{% endblock %}
+{% block page_heading %}Employee exit{% endblock %}
+{% block content %}
+<div class="page-title-row">
+  <div>
+    <a class="back-link" href="{{ url_for('employee_profile', employee_id=employee.id) }}">← Back to profile</a>
+    <h1 class="mt-2">Terminate / deactivate employee</h1>
+    <p>Review and enter HR-approved settlement amounts. This action preserves employee history.</p>
+  </div>
+</div>
+
+<section class="panel termination-form-panel">
+  <div class="panel-header">
+    <div>
+      <h2>{{ employee.full_name }}</h2>
+      <p>{{ employee.employee_code }} · {{ employee.department.name if employee.department else 'No department' }} · {{ employee.designation or 'No designation' }}</p>
+    </div>
+    <span class="status-pill status-green">Currently active</span>
+  </div>
+
+  {% if latest_salary %}
+  <div class="termination-notice">
+    Latest payroll record: <strong>{{ latest_salary.month }}</strong>,
+    recorded net salary <strong>INR {{ '{:,.2f}'.format(latest_salary.net_salary|float) }}</strong>
+    ({{ latest_salary.payment_status }}). Use the HR-approved final-month amount below; the system does not apply an assumed proration policy.
+  </div>
+  {% else %}
+  <div class="termination-notice">
+    No saved payroll record was found. Enter the HR-approved final-month salary amount below.
+  </div>
+  {% endif %}
+
+  <form method="post" class="needs-validation" data-confirm="This will deactivate the employee account, retain historical records, and generate three draft exit PDFs. Continue?">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <section class="form-section mt-4">
+      <h2>Exit details</h2>
+      <p>These details are stored with the termination audit record.</p>
+      <div class="form-grid">
+        <div>
+          <label class="form-label" for="last_working_date">Last working date <b>*</b></label>
+          <input class="form-control" type="date" id="last_working_date" name="last_working_date"
+                 value="{{ form_data.get('last_working_date', today_date) }}"
+                 min="{{ employee.joining_date.isoformat() if employee.joining_date else '' }}"
+                 max="{{ today_date }}" required>
+        </div>
+        <div>
+          <label class="form-label" for="date_of_relieving">Date of relieving <b>*</b></label>
+          <input class="form-control" type="date" id="date_of_relieving" name="date_of_relieving"
+                 value="{{ form_data.get('date_of_relieving', form_data.get('last_working_date', today_date)) }}"
+                 min="{{ form_data.get('last_working_date', today_date) }}" max="{{ today_date }}" required>
+        </div>
+        <div>
+          <label class="form-label" for="termination_reason">Termination reason <b>*</b></label>
+          <input class="form-control" type="text" id="termination_reason" name="termination_reason"
+                 maxlength="1000" value="{{ form_data.get('termination_reason', '') }}" required>
+        </div>
+      </div>
+    </section>
+
+    <section class="form-section">
+      <h2>Employee clearance checklist</h2>
+      <p>Use Pending until the responsible team verifies the handover, assets, dues, or HR records.</p>
+      <div class="form-grid">
+        {% for field, label in [
+          ('department_status', 'Department / handover'),
+          ('assets_status', 'Company assets / IT'),
+          ('finance_status', 'Finance / outstanding dues'),
+          ('hr_status', 'HR / employment records')
+        ] %}
+        <div>
+          <label class="form-label" for="{{ field }}">{{ label }} <b>*</b></label>
+          <select class="form-select" id="{{ field }}" name="{{ field }}" required>
+            {% for status in ['Pending', 'Cleared'] %}
+            <option value="{{ status }}" {% if form_data.get(field, 'Pending') == status %}selected{% endif %}>{{ status }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        {% endfor %}
+        <div class="span-2">
+          <label class="form-label" for="clearance_notes">HR clearance notes</label>
+          <textarea class="form-control" id="clearance_notes" name="clearance_notes" rows="2" maxlength="2000">{{ form_data.get('clearance_notes', '') }}</textarea>
+        </div>
+      </div>
+    </section>
+
+    <section class="form-section">
+      <h2>Full &amp; final settlement</h2>
+      <p>Enter HR-approved whole-rupee amounts. Gross is salary + leave encashment + other earnings; net settlement is gross minus deductions.</p>
+      <div class="form-grid">
+        {% for field, label in [
+          ('last_month_salary', 'Last-month salary'),
+          ('leave_encashment', 'Leave encashment'),
+          ('other_earnings', 'Other earnings / incentives'),
+          ('settlement_deductions', 'Advances / recoveries / deductions')
+        ] %}
+        <div>
+          <label class="form-label" for="{{ field }}">{{ label }} (INR) <b>*</b></label>
+          <input class="form-control settlement-input integer-money-input" type="number" inputmode="numeric" id="{{ field }}" name="{{ field }}"
+                 min="0" step="1" value="{{ form_data.get(field, '') }}" required>
+        </div>
+        {% endfor %}
+        <div>
+          <label class="form-label" for="payment_status">Payment status <b>*</b></label>
+          <select class="form-select" id="payment_status" name="payment_status" required>
+            {% for status in ['Pending', 'Paid'] %}
+            <option value="{{ status }}" {% if form_data.get('payment_status', 'Pending') == status %}selected{% endif %}>{{ status }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="form-label" for="payment_mode">Mode of payment</label>
+          <input class="form-control" type="text" id="payment_mode" name="payment_mode" maxlength="50"
+                 value="{{ form_data.get('payment_mode', '') }}" placeholder="Bank transfer, cash, etc.">
+        </div>
+        <div>
+          <label class="form-label" for="payment_date">Payment date</label>
+          <input class="form-control" type="date" id="payment_date" name="payment_date"
+                 value="{{ form_data.get('payment_date', '') }}">
+        </div>
+        <div class="settlement-total">
+          <span>Calculated net settlement</span>
+          <strong id="settlementPreview">INR 0.00</strong>
+        </div>
+      </div>
+    </section>
+
+    <div class="termination-confirm">
+      <label>
+        <input type="checkbox" name="confirm_termination" value="yes" required>
+        I confirm the exit details, settlement figures, and recorded clearance statuses have been reviewed by HR.
+      </label>
+      <small>Three PDFs will be generated for review and approval by an authorised HR/Admin user.</small>
+    </div>
+    <div class="form-actions">
+      <a class="btn btn-outline-secondary" href="{{ url_for('employee_profile', employee_id=employee.id) }}">Cancel</a>
+      <button class="btn btn-danger" type="submit">Confirm termination &amp; generate PDFs</button>
+    </div>
+  </form>
+</section>
+{% endblock %}

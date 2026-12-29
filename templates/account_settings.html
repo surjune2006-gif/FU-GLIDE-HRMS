@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Change login credentials{% endblock %}
+{% block page_heading %}My account{% endblock %}
+{% block content %}
+<div class="page-title-row"><div><span class="eyebrow">ACCOUNT SECURITY</span><h1>Change your login</h1><p>Replace your current username and password with new credentials.</p></div></div>
+<section class="panel form-card credential-card">
+  <div class="panel-header"><div><h2>Update username and password</h2><p>After saving, you’ll be signed out on all active sessions.</p></div></div>
+  <form method="post" class="needs-validation" novalidate>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="form-grid">
+      <div class="span-2"><label class="form-label">Current username</label><input class="form-control" value="{{ current_user.username }}" readonly></div>
+      <div class="span-2"><label class="form-label" for="new_username">New username</label><input class="form-control" id="new_username" name="new_username" value="{{ username }}" minlength="3" maxlength="80" autocomplete="username" required><div class="form-hint">Choose a username different from your current one.</div></div>
+      <div><label class="form-label" for="new_password">New password</label><input class="form-control" type="password" id="new_password" name="new_password" minlength="12" maxlength="128" autocomplete="new-password" required><div class="form-hint">Use 12–128 characters; don’t reuse your current password.</div></div>
+      <div><label class="form-label" for="confirm_password">Confirm new password</label><input class="form-control" type="password" id="confirm_password" name="confirm_password" minlength="12" maxlength="128" autocomplete="new-password" required></div>
+    </div>
+    <div class="form-actions"><a class="btn btn-outline-secondary" href="{{ url_for('dashboard') }}">Cancel</a><button class="btn btn-primary">Replace credentials →</button></div>
+  </form>
+</section>
+{% endblock %}

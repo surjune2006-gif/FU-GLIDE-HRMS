@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Employee Exit Management{% endblock %}
+{% block page_heading %}Employee Exit Management{% endblock %}
+{% block content %}
+<div class="page-title-row">
+  <div>
+    <span class="eyebrow">PEOPLE OPERATIONS</span>
+    <h1>Employee Exit Management</h1>
+    <p>Prepare exit certificates from saved employee and termination records.</p>
+  </div>
+</div>
+
+<div class="exit-management-grid">
+  <article class="panel exit-management-card">
+    <span class="exit-card-icon">✦</span>
+    <h2>Experience Certificate</h2>
+    <p>Generate an employment experience certificate with the employee's saved role and service dates.</p>
+    <a class="btn btn-primary" href="{{ url_for('exit_management_experience') }}">Open certificate page <span>→</span></a>
+  </article>
+  <article class="panel exit-management-card">
+    <span class="exit-card-icon">✓</span>
+    <h2>Employee Clearance Certificate</h2>
+    <p>Record clearance status, remarks, and authorised signatories for each exit area.</p>
+    <a class="btn btn-primary" href="{{ url_for('exit_management_clearance') }}">Open certificate page <span>→</span></a>
+  </article>
+  <article class="panel exit-management-card">
+    <span class="exit-card-icon">F&amp;F</span>
+    <h2>Full &amp; Final Settlement Certificate</h2>
+    <p>Generate the settlement certificate from amounts saved in the employee's termination record.</p>
+    <a class="btn btn-primary" href="{{ url_for('exit_management_settlement') }}">Open certificate page <span>→</span></a>
+  </article>
+</div>
+
+<div class="exit-management-note">
+  <strong>Records available:</strong> {{ records|length }} employee{{ '' if records|length == 1 else 's' }} with a saved termination record.
+  Certificate generation here does not deactivate employees or change their existing termination records.
+</div>
+{% endblock %}
