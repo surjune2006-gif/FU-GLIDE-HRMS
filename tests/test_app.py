@@ -198,6 +198,156 @@ class HrmsRouteTests(unittest.TestCase):
         })
         self.assertNotIn(b"sensitive connection details", response.data)
 
+    def test_temporary_password_reset_changes_only_existing_admin(self):
+        token = "a-strong-temporary-admin-reset-token-123456"
+        new_password = "new-admin-password-2027"
+        with app.app_context():
+            admin_id = User.query.filter_by(username="admin").one().id
+            employee_count = Employee.query.count()
+            member_name = db.session.get(Employee, self.member_id).full_name
+
+        signed_in = self.client.post(
+            "/login",
+            base_url="https://localhost",
+            data={
+                "username": "hr",
+                "password": "test-password-123",
+                "role": "HR",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(signed_in.status_code, 200)
+
+        app.config["WTF_CSRF_ENABLED"] = True
+        try:
+            with patch.dict(os.environ, {"HRMS_ADMIN_RESET_TOKEN": token}):
+                response = self.client.post(
+                    "/_temporary/admin-password-reset",
+                    base_url="https://localhost",
+                    headers={"Authorization": f"Bearer {token}"},
+                    json={"new_password": new_password},
+                )
+        finally:
+            app.config["WTF_CSRF_ENABLED"] = False
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertEqual(response.get_json(), {
+            "status": "ok",
+            "message": "Admin password updated.",
+        })
+        self.assertNotIn(new_password.encode(), response.data)
+        self.assertNotIn(token.encode(), response.data)
+        with app.app_context():
+            admin = User.query.filter_by(username="admin").one()
+            hr = User.query.filter_by(username="hr").one()
+            self.assertEqual(admin.id, admin_id)
+            self.assertTrue(admin.check_password(new_password))
+            self.assertFalse(admin.check_password("test-password-123"))
+            self.assertTrue(hr.check_password("test-password-123"))
+            self.assertEqual(User.query.count(), 4)
+            self.assertEqual(Employee.query.count(), employee_count)
+            self.assertEqual(
+                db.session.get(Employee, self.member_id).full_name,
+                member_name,
+            )
+
+    def test_temporary_password_reset_requires_https_bearer_and_valid_body(self):
+        token = "a-strong-temporary-admin-reset-token-123456"
+        path = "/_temporary/admin-password-reset"
+        with patch.dict(os.environ, {"HRMS_ADMIN_RESET_TOKEN": token}):
+            http_response = self.client.post(
+                path,
+                base_url="http://localhost",
+                headers={"Authorization": f"Bearer {token}"},
+                json={"new_password": "a-valid-long-password"},
+            )
+            missing_header = self.client.post(
+                path,
+                base_url="https://localhost",
+                json={"new_password": "a-valid-long-password"},
+            )
+            forwarded_https = self.client.post(
+                path,
+                base_url="http://localhost",
+                headers={"X-Forwarded-Proto": "https"},
+                json={"new_password": "a-valid-long-password"},
+            )
+            query_token = self.client.post(
+                f"{path}?token={token}",
+                base_url="https://localhost",
+                json={"new_password": "a-valid-long-password"},
+            )
+            username_in_body = self.client.post(
+                path,
+                base_url="https://localhost",
+                headers={"Authorization": f"Bearer {token}"},
+                json={"username": "hr", "new_password": "a-valid-long-password"},
+            )
+            short_password = self.client.post(
+                path,
+                base_url="https://localhost",
+                headers={"Authorization": f"Bearer {token}"},
+                json={"new_password": "too-short"},
+            )
+        with patch.dict(os.environ, {"HRMS_ADMIN_RESET_TOKEN": ""}):
+            disabled = self.client.post(
+                path,
+                base_url="https://localhost",
+                headers={"Authorization": f"Bearer {token}"},
+                json={"new_password": "a-valid-long-password"},
+            )
+        wrong_method = self.client.get(path, base_url="https://localhost")
+
+        self.assertEqual(http_response.get_json(), {"error": "https_required"})
+        self.assertEqual(missing_header.get_json(), {"error": "unauthorized"})
+        self.assertEqual(forwarded_https.get_json(), {"error": "unauthorized"})
+        self.assertEqual(query_token.get_json(), {"error": "unauthorized"})
+        self.assertEqual(username_in_body.get_json(), {"error": "invalid_request"})
+        self.assertEqual(short_password.get_json(), {
+            "error": "password_length_invalid",
+            "minimum_length": 12,
+        })
+        self.assertEqual(disabled.status_code, 404)
+        self.assertEqual(wrong_method.status_code, 405)
+        for response in (
+            http_response, missing_header, forwarded_https, query_token,
+            username_in_body, short_password, disabled, wrong_method,
+        ):
+            self.assertEqual(response.headers["Cache-Control"], "no-store")
+        with app.app_context():
+            self.assertTrue(
+                User.query.filter_by(username="admin").one().check_password(
+                    "test-password-123"
+                )
+            )
+
+    def test_temporary_password_reset_hides_persistence_errors(self):
+        token = "a-strong-temporary-admin-reset-token-123456"
+        with patch.dict(os.environ, {"HRMS_ADMIN_RESET_TOKEN": token}):
+            with patch.object(
+                db.session,
+                "commit",
+                side_effect=PyMongoError("sensitive database details"),
+            ):
+                response = self.client.post(
+                    "/_temporary/admin-password-reset",
+                    base_url="https://localhost",
+                    headers={"Authorization": f"Bearer {token}"},
+                    json={"new_password": "new-admin-password-2027"},
+                )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertEqual(response.get_json(), {"error": "database_unavailable"})
+        self.assertNotIn(b"sensitive database details", response.data)
+        with app.app_context():
+            self.assertTrue(
+                User.query.filter_by(username="admin").one().check_password(
+                    "test-password-123"
+                )
+            )
+
     def test_admin_password_reset_uses_hidden_prompt_and_preserves_account(self):
         new_password = "new-admin-password-2027"
         result = app.test_cli_runner().invoke(

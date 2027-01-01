@@ -1555,6 +1555,97 @@ def temporary_auth_diagnostics():
     return response
 
 
+ADMIN_RESET_ENDPOINT_PATH = "/_temporary/admin-password-reset"
+
+
+def _no_store_json(payload, status=200, headers=None):
+    response = jsonify(payload)
+    response.status_code = status
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    if headers:
+        response.headers.update(headers)
+    return response
+
+
+@app.route(ADMIN_RESET_ENDPOINT_PATH, methods=["POST"])
+@csrf.exempt
+def temporary_admin_password_reset():
+    reset_token = os.getenv("HRMS_ADMIN_RESET_TOKEN", "")
+    if len(reset_token) < 32 or not reset_token.isascii():
+        return _no_store_json({"error": "not_found"}, 404)
+
+    forwarded_proto = request.headers.get("X-Forwarded-Proto", "").split(",", 1)[0]
+    if not request.is_secure and forwarded_proto.strip().lower() != "https":
+        return _no_store_json({"error": "https_required"}, 400)
+
+    scheme, separator, provided_token = request.headers.get(
+        "Authorization", ""
+    ).partition(" ")
+    if (
+        not separator
+        or scheme.lower() != "bearer"
+        or not provided_token
+        or not provided_token.isascii()
+        or " " in provided_token
+        or not secrets.compare_digest(provided_token, reset_token)
+    ):
+        return _no_store_json(
+            {"error": "unauthorized"},
+            401,
+            {"WWW-Authenticate": "Bearer"},
+        )
+
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or set(payload) != {"new_password"}:
+        return _no_store_json({"error": "invalid_request"}, 400)
+
+    new_password = payload["new_password"]
+    if not isinstance(new_password, str) or not 12 <= len(new_password) <= 128:
+        return _no_store_json(
+            {"error": "password_length_invalid", "minimum_length": 12},
+            400,
+        )
+
+    # Flask-Login may have tracked a different account for this request.
+    db.session.rollback()
+    try:
+        admin = User.query.filter_by(username="admin").first()
+    except (MongoEngineException, PyMongoError) as error:
+        logger.error(
+            "Temporary admin password reset lookup failed (error_type=%s).",
+            type(error).__name__,
+        )
+        return _no_store_json({"error": "database_unavailable"}, 503)
+
+    if admin is None:
+        return _no_store_json({"error": "admin_not_found"}, 404)
+    if admin.username != "admin" or admin.role != "Admin":
+        return _no_store_json({"error": "admin_account_invalid"}, 409)
+
+    admin.set_password(new_password)
+    try:
+        db.session.commit()
+    except (MongoEngineException, PyMongoError) as error:
+        db.session.rollback()
+        logger.error(
+            "Temporary admin password reset commit failed (error_type=%s).",
+            type(error).__name__,
+        )
+        return _no_store_json({"error": "database_unavailable"}, 503)
+
+    logger.info("Temporary admin password reset completed.")
+    return _no_store_json({"status": "ok", "message": "Admin password updated."})
+
+
+@app.after_request
+def prevent_admin_reset_response_caching(response):
+    if request.path == ADMIN_RESET_ENDPOINT_PATH:
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Pragma"] = "no-cache"
+    return response
+
+
 @app.cli.command("check-admin")
 def check_admin():
     try:

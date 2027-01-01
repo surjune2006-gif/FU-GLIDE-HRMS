@@ -67,6 +67,7 @@ In the Render web service, set the start command to `gunicorn app:app`. In **Env
 - `COOKIE_SECURE`: `true` for the HTTPS Render site.
 - `FLASK_DEBUG`: do not set it to `1`.
 - `INITIAL_ADMIN_PASSWORD`: needed only when running `init-db` to create the first Admin. It does not reset an existing Admin password.
+- `HRMS_ADMIN_RESET_TOKEN`: leave unset except while using the temporary password-reset endpoint below.
 
 In MongoDB Atlas, make sure the database user in `MONGODB_URI` can read and write the HRMS database and that Atlas Network Access allows connections from the Render service. Do not paste the URI or any secret into logs, chat, or source code.
 
@@ -105,7 +106,61 @@ The diagnostic endpoint is read-only. It cannot create an account, reset a passw
 
 After a login attempt, Render logs include the password verification result and hash algorithm family, but never the username, submitted password, or hash. A `mismatch` result means that the username lookup found a record and the account was active with a matching portal before password verification ran.
 
-After troubleshooting, first remove `HRMS_DIAGNOSTIC_TOKEN` from Render and deploy. The endpoint will then return 404. Next remove the temporary `temporary_auth_diagnostics` route from `app.py` and its three endpoint tests from `tests/test_app.py`, then deploy again. Keep the route disabled until that removal is deployed. If the account is present and active but a password reset is needed, use an approved private administrative process; this endpoint deliberately cannot reset it.
+After troubleshooting, first remove `HRMS_DIAGNOSTIC_TOKEN` from Render and deploy. The endpoint will then return 404. Next remove the temporary `temporary_auth_diagnostics` route from `app.py` and its endpoint tests from `tests/test_app.py`, then deploy again. Keep the route disabled until that removal is deployed. The diagnostic endpoint cannot reset a password.
+
+### Temporary Admin password reset
+
+Use this only after confirming that the existing `admin` account is the intended account. Generate a separate strong token locally:
+
+```powershell
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+Set that value as `HRMS_ADMIN_RESET_TOKEN` in Render and deploy. Do not commit or share it. The endpoint is disabled with HTTP 404 if the token is missing or too short.
+
+Run this in a local PowerShell terminal. It prompts without echoing the token or new password and sends the password only in the HTTPS POST body:
+
+```powershell
+@'
+import getpass
+import json
+import urllib.error
+import urllib.request
+
+base_url = input("Render HTTPS service URL: ").strip().rstrip("/")
+if not base_url.lower().startswith("https://"):
+    raise SystemExit("Use the HTTPS Render URL.")
+
+token = getpass.getpass("HRMS_ADMIN_RESET_TOKEN: ")
+password = getpass.getpass("New Admin password: ")
+confirmation = getpass.getpass("Confirm new Admin password: ")
+if len(password) < 12:
+    raise SystemExit("The password must be at least 12 characters.")
+if password != confirmation:
+    raise SystemExit("The passwords do not match.")
+
+request = urllib.request.Request(
+    base_url + "/_temporary/admin-password-reset",
+    data=json.dumps({"new_password": password}).encode("utf-8"),
+    headers={
+        "Authorization": "Bearer " + token,
+        "Content-Type": "application/json",
+    },
+    method="POST",
+)
+try:
+    with urllib.request.urlopen(request, timeout=30) as response:
+        print(response.status)
+        print(response.read().decode("utf-8"))
+except urllib.error.HTTPError as error:
+    print("Reset failed with HTTP", error.code)
+    print(error.read().decode("utf-8"))
+'@ | python -
+```
+
+The endpoint accepts only the existing username `admin`, requires its role to be `Admin`, and enforces a 12–128 character password. It uses `User.set_password()` and the custom MongoStore commit after clearing other documents tracked for the request. It never creates or deletes accounts, changes other users or employees, or returns/logs the new password or token. The endpoint requires HTTPS and a Bearer token, uses no-store response headers, and does not use the reset token from a URL.
+
+After a successful reset, remove `HRMS_ADMIN_RESET_TOKEN` from Render and deploy; the endpoint will return 404. Then remove `ADMIN_RESET_ENDPOINT_PATH`, `_no_store_json`, `temporary_admin_password_reset`, `prevent_admin_reset_response_caching`, and the three reset tests from `app.py` and `tests/test_app.py`, and deploy again.
 
 For a local code check, run the test suite with:
 
