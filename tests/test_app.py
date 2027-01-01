@@ -5,13 +5,16 @@ from io import BytesIO
 import os
 import tempfile
 import zipfile
+from unittest.mock import Mock, patch
 
 from openpyxl import load_workbook
+from pymongo.errors import PyMongoError
 
 os.environ["MONGODB_URI"] = "mongodb://localhost/fuglide_hrms_test"
 os.environ["MONGODB_DATABASE"] = "fuglide_hrms_test"
 os.environ["MONGODB_MOCK"] = "true"
 os.environ["SECRET_KEY"] = "test-only-secret-key-not-for-production"
+import app as app_module
 from app import (
     Attendance, Department, Employee, EmployeeClearance, ExitClearanceItem,
     LeaveApproval, LeaveRequest, Salary,
@@ -115,6 +118,71 @@ class HrmsRouteTests(unittest.TestCase):
         self.assertIn("Account is active: True", result.output)
         self.assertIn("Password hash is present: True", result.output)
         self.assertNotIn("test-password-123", result.output)
+
+    def test_auth_diagnostics_rejects_missing_and_query_parameter_tokens(self):
+        token = "a-strong-temporary-diagnostic-token-123456"
+        path = "/_temporary/auth-diagnostics"
+        with patch.dict(os.environ, {"HRMS_DIAGNOSTIC_TOKEN": token}):
+            with patch.object(app_module, "get_db") as get_database:
+                missing = self.client.get(path)
+                query_token = self.client.get(f"{path}?token={token}")
+                wrong = self.client.get(
+                    path,
+                    headers={"Authorization": "Bearer incorrect-token"},
+                )
+        with patch.dict(os.environ, {"HRMS_DIAGNOSTIC_TOKEN": ""}):
+            disabled = self.client.get(path)
+
+        for response in (missing, query_token, wrong):
+            self.assertEqual(response.status_code, 401)
+            self.assertEqual(response.get_json(), {"error": "unauthorized"})
+            self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertEqual(disabled.status_code, 404)
+        self.assertEqual(disabled.headers["Cache-Control"], "no-store")
+        get_database.assert_not_called()
+
+    def test_auth_diagnostics_reports_only_safe_admin_and_database_status(self):
+        token = "a-strong-temporary-diagnostic-token-123456"
+        with patch.dict(os.environ, {"HRMS_DIAGNOSTIC_TOKEN": token}):
+            response = self.client.get(
+                "/_temporary/auth-diagnostics",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertEqual(response.get_json(), {
+            "status": "ok",
+            "database": "fuglide_hrms_test",
+            "mongo_connected": True,
+            "admin_exists": True,
+            "admin_active": True,
+            "admin_role_is_admin": True,
+        })
+        self.assertNotIn(b"password", response.data.lower())
+        self.assertNotIn(token.encode(), response.data)
+
+    def test_auth_diagnostics_hides_database_error_details(self):
+        token = "a-strong-temporary-diagnostic-token-123456"
+        database = Mock()
+        database.name = "fuglide_hrms_test"
+        database.command.side_effect = PyMongoError("sensitive connection details")
+        with patch.dict(os.environ, {"HRMS_DIAGNOSTIC_TOKEN": token}):
+            with patch.object(app_module, "get_db", return_value=database):
+                response = self.client.get(
+                    "/_temporary/auth-diagnostics",
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertEqual(response.get_json(), {
+            "status": "error",
+            "database": "fuglide_hrms_test",
+            "mongo_connected": False,
+            "error": "database_unavailable",
+        })
+        self.assertNotIn(b"sensitive connection details", response.data)
 
     def test_admin_password_reset_uses_hidden_prompt_and_preserves_account(self):
         new_password = "new-admin-password-2027"

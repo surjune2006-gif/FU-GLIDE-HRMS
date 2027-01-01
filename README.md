@@ -70,29 +70,40 @@ In the Render web service, set the start command to `gunicorn app:app`. In **Env
 
 In MongoDB Atlas, make sure the database user in `MONGODB_URI` can read and write the HRMS database and that Atlas Network Access allows connections from the Render service. Do not paste the URI or any secret into logs, chat, or source code.
 
-After deploying, open the Render service's **Shell** and run:
+### Temporary diagnostics when Render Shell is unavailable
 
-```text
-flask --app app check-admin
+Create a strong one-time token on your own computer:
+
+```powershell
+python -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
-This read-only command pings MongoDB, prints the selected database name, and checks whether the `admin` record exists, has the `Admin` role, is active, and has a password hash. It never prints the URI, password, or hash. If the ping fails, check the Render URI/database settings and Atlas network access. If the account is missing, first verify the selected database is the intended HRMS database, set `INITIAL_ADMIN_PASSWORD` in Render, then run:
+In Render **Environment**, set `HRMS_DIAGNOSTIC_TOKEN` to that generated value and deploy. Do not put the token in source code or a URL. This endpoint is enabled only when the environment variable contains at least 32 ASCII characters.
 
-```text
-flask --app app init-db
+In PowerShell, set `$serviceUrl` to your Render service URL and use a hidden prompt to send the token in the HTTP Authorization header:
+
+```powershell
+$serviceUrl = "https://YOUR-SERVICE.onrender.com"
+$secureToken = Read-Host "Paste HRMS_DIAGNOSTIC_TOKEN" -AsSecureString
+$tokenPointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureToken)
+try {
+    $token = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($tokenPointer)
+    Invoke-RestMethod -Method Get `
+        -Uri "$serviceUrl/_temporary/auth-diagnostics" `
+        -Headers @{ Authorization = "Bearer $token" }
+}
+finally {
+    [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($tokenPointer)
+    $secureToken.Dispose()
+    Remove-Variable token -ErrorAction SilentlyContinue
+}
 ```
 
-This seeds the first Admin only when missing; it does not reset a password or delete employee/admin records. Remove `INITIAL_ADMIN_PASSWORD` from Render after first-time initialization if it is no longer needed.
+On success, the JSON response reports the selected database, MongoDB ping status, and whether the admin account exists, is active, and has the `Admin` role. If MongoDB fails, the endpoint returns HTTP 503 with a generic error code; it does not return the exception details. It never returns credentials or password hashes. A missing/short token configuration disables the endpoint (HTTP 404); a missing or incorrect Bearer token returns HTTP 401. Responses are marked `Cache-Control: no-store`.
 
-If the account exists and the check reports the role and active status are correct, submit one login attempt and inspect the Render service logs. The safe reason will be one of `password_mismatch`, `portal_mismatch`, `account_inactive`, `user_not_found`, or a database/hash error. The browser continues to show the same generic message, so it does not reveal which account check failed.
+The diagnostic endpoint is read-only. It cannot create an account, reset a password, or change any MongoDB record. It also does not verify a password. If the admin is missing, check that Render points to the intended database; do not initialize or modify production data as part of this diagnostic.
 
-Only if the logs confirm the password does not match, use this temporary recovery command from the Render Shell:
-
-```text
-flask --app app reset-admin-password
-```
-
-Enter the new password at the hidden prompt; it is not an option on the command line and is not printed. This updates only the password hash for the existing `admin` account. It does not create or activate accounts and does not change other records. After recovery, remove this temporary command from `app.py` and deploy that removal.
+After troubleshooting, first remove `HRMS_DIAGNOSTIC_TOKEN` from Render and deploy. The endpoint will then return 404. Next remove the temporary `temporary_auth_diagnostics` route from `app.py` and its three endpoint tests from `tests/test_app.py`, then deploy again. Keep the route disabled until that removal is deployed. If the account is present and active but a password reset is needed, use an approved private administrative process; this endpoint deliberately cannot reset it.
 
 For a local code check, run the test suite with:
 
@@ -140,7 +151,6 @@ FU-GLIDE-HRMS/
 ├── requirements.txt
 ├── requirements-dev.txt
 ├── mongo_store.py
-├── .env.example
 ├── README.md
 ├── templates/
 │   ├── base.html

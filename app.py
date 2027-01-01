@@ -14,7 +14,7 @@ from xml.sax.saxutils import escape
 
 from dotenv import load_dotenv
 from flask import (
-    Flask, abort, flash, make_response, redirect, render_template, request,
+    Flask, abort, flash, jsonify, make_response, redirect, render_template, request,
     send_file, send_from_directory, session, url_for,
 )
 from flask_login import (
@@ -1475,6 +1475,61 @@ def login():
         logger.warning("Login rejected (reason=%s).", failure_reason)
         flash("The username, password, or portal selection is incorrect.", "danger")
     return render_template("login.html", roles=ROLES)
+
+
+@app.route("/_temporary/auth-diagnostics", methods=["GET"])
+def temporary_auth_diagnostics():
+    diagnostic_token = os.getenv("HRMS_DIAGNOSTIC_TOKEN", "")
+    if len(diagnostic_token) < 32 or not diagnostic_token.isascii():
+        response = jsonify(error="not_found")
+        response.headers["Cache-Control"] = "no-store"
+        return response, 404
+
+    authorization = request.headers.get("Authorization", "")
+    scheme, separator, provided_token = authorization.partition(" ")
+    if (
+        not separator
+        or scheme.lower() != "bearer"
+        or not provided_token
+        or not provided_token.isascii()
+        or " " in provided_token
+        or not secrets.compare_digest(provided_token, diagnostic_token)
+    ):
+        response = jsonify(error="unauthorized")
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["WWW-Authenticate"] = "Bearer"
+        return response, 401
+
+    database_name = None
+    try:
+        database = get_db()
+        database_name = database.name
+        database.command("ping")
+        admin = User.query.filter_by(username="admin").first()
+    except (MongoEngineException, PyMongoError) as error:
+        logger.error(
+            "Temporary auth diagnostics failed (error_type=%s).",
+            type(error).__name__,
+        )
+        response = jsonify(
+            status="error",
+            database=database_name,
+            mongo_connected=False,
+            error="database_unavailable",
+        )
+        response.headers["Cache-Control"] = "no-store"
+        return response, 503
+
+    response = jsonify(
+        status="ok",
+        database=database_name,
+        mongo_connected=True,
+        admin_exists=admin is not None,
+        admin_active=bool(admin.active) if admin else None,
+        admin_role_is_admin=admin.role == "Admin" if admin else None,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @app.cli.command("check-admin")
