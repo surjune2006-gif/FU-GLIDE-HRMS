@@ -22,16 +22,17 @@ py -3 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 pip install -r requirements-dev.txt
-Copy-Item .env.example .env
+if (-not (Test-Path .env)) { New-Item -ItemType File -Path .env }
 ```
 
-Open `.env` and set:
+Open `.env` in VS Code and add these settings:
 
 - `SECRET_KEY`: a long, unique random value.
 - `MONGODB_URI`: the Atlas connection string copied from the cluster's Drivers page.
 - `MONGODB_DATABASE`: `fuglide_hrms` (the app creates its collections in this database).
 - `INITIAL_ADMIN_PASSWORD`: a unique password with at least 12 characters.
 - `COOKIE_SECURE`: keep `false` for local HTTP development; set to `true` behind HTTPS in deployment.
+- `MONGODB_MOCK`: `false` for Atlas. Tests set this to `true` automatically.
 
 Do not commit `.env` or share its contents.
 
@@ -43,7 +44,7 @@ With the virtual environment active and Atlas reachable:
 flask --app app init-db
 ```
 
-This creates the MongoDB collections and unique indexes, seeds four departments, and creates the `admin` login with the password in `.env`. The app starts with a fresh Atlas database; it does not import or use SQLite/MySQL data.
+This creates the MongoDB collections and unique indexes, seeds four departments, and creates the `admin` login with the password in `.env`. It creates that login only if one does not already exist. Changing `INITIAL_ADMIN_PASSWORD` later does not change an existing account's password. The command does not delete existing employee or admin records. The app does not import or use SQLite/MySQL data.
 
 ## 5. Run in VS Code
 
@@ -53,7 +54,53 @@ flask --app app run --debug
 
 Open the local address printed by Flask (normally `http://127.0.0.1:5000`) in a browser. Sign in through the **Admin** portal with username `admin` and the configured initial password. Create HR, Manager, and Employee accounts through **User accounts**; employee profiles can also be created with an optional linked portal account. Change the initial Admin password using a password manager and keep credentials private.
 
-## 6. Available workflows
+## 6. Deploy and diagnose on Render
+
+This repository is a Flask application that renders its own pages from `templates/` and serves its own files from `static/`. The login form posts to the same site that served it. If you show this form on a separate Vercel domain, configure Vercel to proxy the app's page, login, and static-file requests to Render; this project does not contain a separate Vercel frontend or API client. Otherwise, open the Render web-service URL to use the Flask app.
+
+In the Render web service, set the start command to `gunicorn app:app`. In **Environment**, check these variable names and values without sharing their contents:
+
+- `SECRET_KEY`: a unique random value with at least 32 characters.
+- `MONGODB_URI`: the Atlas `mongodb+srv://` connection string; URL-encode special characters in the database password.
+- `MONGODB_DATABASE`: the exact database name that contains the HRMS records. This setting takes precedence over a database name in the URI.
+- `MONGODB_MOCK`: `false`.
+- `COOKIE_SECURE`: `true` for the HTTPS Render site.
+- `FLASK_DEBUG`: do not set it to `1`.
+- `INITIAL_ADMIN_PASSWORD`: needed only when running `init-db` to create the first Admin. It does not reset an existing Admin password.
+
+In MongoDB Atlas, make sure the database user in `MONGODB_URI` can read and write the HRMS database and that Atlas Network Access allows connections from the Render service. Do not paste the URI or any secret into logs, chat, or source code.
+
+After deploying, open the Render service's **Shell** and run:
+
+```text
+flask --app app check-admin
+```
+
+This read-only command pings MongoDB, prints the selected database name, and checks whether the `admin` record exists, has the `Admin` role, is active, and has a password hash. It never prints the URI, password, or hash. If the ping fails, check the Render URI/database settings and Atlas network access. If the account is missing, first verify the selected database is the intended HRMS database, set `INITIAL_ADMIN_PASSWORD` in Render, then run:
+
+```text
+flask --app app init-db
+```
+
+This seeds the first Admin only when missing; it does not reset a password or delete employee/admin records. Remove `INITIAL_ADMIN_PASSWORD` from Render after first-time initialization if it is no longer needed.
+
+If the account exists and the check reports the role and active status are correct, submit one login attempt and inspect the Render service logs. The safe reason will be one of `password_mismatch`, `portal_mismatch`, `account_inactive`, `user_not_found`, or a database/hash error. The browser continues to show the same generic message, so it does not reveal which account check failed.
+
+Only if the logs confirm the password does not match, use this temporary recovery command from the Render Shell:
+
+```text
+flask --app app reset-admin-password
+```
+
+Enter the new password at the hidden prompt; it is not an option on the command line and is not printed. This updates only the password hash for the existing `admin` account. It does not create or activate accounts and does not change other records. After recovery, remove this temporary command from `app.py` and deploy that removal.
+
+For a local code check, run the test suite with:
+
+```powershell
+python -m unittest discover -s tests -v
+```
+
+## 7. Available workflows
 
 - **Dashboard:** workforce counts, attendance, leave queue, and authorized payroll overview.
 - **Employee Exit Management:** Admin/HR can open three dedicated certificate pages for Experience, Employee Clearance, and Full & Final Settlement. Select an employee with a saved termination record to preview or download the PDF. Employee and exit dates are loaded from existing database records. Settlement inputs accept whole rupees only; gross is salary + leave encashment + other payments, and net is gross less deductions. Saving updates the termination record, recalculates the certificate, and returns generated documents to Draft for review. Paid settlements are locked. The six clearance sections (HR, Accounts, IT, Administration, Company Assets Return, and Pending Dues) save status, remarks, and authorised signatory names to `exit_clearance_items`; PDF signature lines are left blank for authorised wet signatures. This menu does not deactivate employees or alter the existing termination workflow.
@@ -65,7 +112,7 @@ Open the local address printed by Flask (normally `http://127.0.0.1:5000`) in a 
 - **Reports:** employee, attendance, salary, leave, and department reports with CSV and Excel exports.
 - **User accounts:** Admin creates HR/Manager/Employee logins and can deactivate/reactivate accounts. User passwords are stored as hashes.
 
-## 7. Test the modules
+## 8. Test the modules
 
 These tests use `mongomock` and do not connect to Atlas:
 
@@ -122,7 +169,7 @@ FU-GLIDE-HRMS/
 
 MongoEngine creates the HRMS collections and indexes when initializing the Atlas database. The app intentionally has no SQLite or MySQL fallback.
 
-## Production deployment notes
+## 9. Production deployment notes
 
 This is a functional starter, not a production deployment by itself. Before using real employee data, deploy behind HTTPS, set `COOKIE_SECURE=true`, configure a strong secret key and database credentials, turn off Flask debug mode, back up the database, and configure encrypted storage/backups and access monitoring for personal/bank data. Uploaded documents and images are stored on the app server in `uploads/`; termination PDFs are under the non-static `uploads/termination-documents/` directory and are served only through authenticated routes. Use private persistent storage and retention controls for deployment. The settlement form intentionally requires HR-approved figures because the existing schema has no approved leave balance or configured salary proration policy. Database migrations, password reset/MFA, configurable leave balances/holiday calendars, audit exports, and organization-specific payroll/legal rules need to be added for your policies.
 

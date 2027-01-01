@@ -1,7 +1,9 @@
 import calendar
+import click
 import csv
 import hashlib
 import io
+import logging
 import os
 import secrets
 import zipfile
@@ -22,6 +24,7 @@ from flask_login import (
 from flask_wtf import CSRFProtect
 from mongoengine import (
     BooleanField, DateField, DateTimeField, DecimalField, IntField, StringField,
+    get_db,
 )
 from mongoengine.base.fields import BaseField
 from mongoengine.errors import MongoEngineException
@@ -36,6 +39,8 @@ from werkzeug.utils import secure_filename
 from mongo_store import BaseDocument, MongoStore
 
 load_dotenv()
+
+logger = logging.getLogger(__name__)
 
 
 class TimeField(BaseField):
@@ -1428,37 +1433,119 @@ def login():
     if current_user.is_authenticated:
         return redirect(url_for("dashboard"))
     if request.method == "POST":
-        user = User.query.filter_by(username=request.form.get("username", "").strip()).first()
+        username = request.form.get("username", "").strip()
         portal = request.form.get("role")
-        if user and user.active and user.role == portal and user.check_password(request.form.get("password", "")):
-            login_user(user)
-            session["credential_fingerprint"] = hashlib.sha256(user.password_hash.encode("utf-8")).hexdigest()
-            return redirect(url_for("dashboard"))
+        try:
+            user = User.query.filter_by(username=username).first()
+        except (MongoEngineException, PyMongoError) as error:
+            logger.error(
+                "Login rejected: MongoDB user lookup failed (error_type=%s).",
+                type(error).__name__,
+            )
+            user = None
+            failure_reason = "database_lookup_failed"
+        else:
+            failure_reason = None
+
+        if failure_reason is None and user is None:
+            failure_reason = "user_not_found"
+        elif failure_reason is None and not user.active:
+            failure_reason = "account_inactive"
+        elif failure_reason is None and user.role != portal:
+            failure_reason = "portal_mismatch"
+        elif failure_reason is None and (
+            not isinstance(user.password_hash, str) or not user.password_hash
+        ):
+            failure_reason = "password_hash_missing"
+        elif failure_reason is None:
+            try:
+                password_matches = user.check_password(request.form.get("password", ""))
+            except (TypeError, ValueError):
+                failure_reason = "password_hash_invalid"
+            else:
+                if password_matches:
+                    login_user(user)
+                    session["credential_fingerprint"] = hashlib.sha256(
+                        user.password_hash.encode("utf-8")
+                    ).hexdigest()
+                    logger.info("Login succeeded (role=%s).", user.role)
+                    return redirect(url_for("dashboard"))
+                failure_reason = "password_mismatch"
+
+        logger.warning("Login rejected (reason=%s).", failure_reason)
         flash("The username, password, or portal selection is incorrect.", "danger")
     return render_template("login.html", roles=ROLES)
+
+
 @app.cli.command("check-admin")
 def check_admin():
     try:
+        database = get_db()
+        database.command("ping")
         user = User.query.filter_by(username="admin").first()
+    except (MongoEngineException, PyMongoError) as error:
+        click.echo(
+            f"DATABASE CHECK FAILED: MongoDB query failed "
+            f"(error_type={type(error).__name__})."
+        )
+        raise click.ClickException(
+            "Check the Render MongoDB settings and Atlas network access."
+        ) from None
 
-        if user is None:
-            print("RESULT: Admin account does not exist.")
-            return
+    click.echo(f"MongoDB ping succeeded. Selected database: {database.name}")
+    if user is None:
+        click.echo("RESULT: Admin account does not exist in this database.")
+        return
 
-        print("Admin account found.")
-        print("Username:", user.username)
-        print("Role:", user.role)
-        print("Active:", user.active)
-        print("Password hash exists:", bool(user.password_hash))
+    click.echo("Admin account found.")
+    click.echo(f"Role is Admin: {user.role == 'Admin'}")
+    click.echo(f"Account is active: {bool(user.active)}")
+    click.echo(f"Password hash is present: {bool(user.password_hash)}")
+    click.echo("Password correctness cannot be checked without entering a password.")
 
-        if user.role != "Admin":
-            print("PROBLEM: Role must be Admin.")
 
-        if not user.active:
-            print("PROBLEM: Admin account is inactive.")
+@app.cli.command("reset-admin-password")
+def reset_admin_password():
+    """Set the existing Admin password using a hidden interactive prompt."""
+    try:
+        user = User.query.filter_by(username="admin").first()
+    except (MongoEngineException, PyMongoError):
+        raise click.ClickException(
+            "Could not read the Admin account. Check MongoDB connectivity."
+        ) from None
 
-    except Exception as error:
-        print("DATABASE CHECK FAILED:", type(error).__name__)
+    if user is None:
+        raise click.ClickException(
+            "The Admin account does not exist. Run 'flask --app app init-db' first."
+        )
+    if user.role != "Admin":
+        raise click.ClickException(
+            "The account named 'admin' does not have the Admin role; no changes were made."
+        )
+
+    password = click.prompt(
+        "New Admin password",
+        hide_input=True,
+        confirmation_prompt="Confirm new Admin password",
+    )
+    if len(password) < 12 or len(password) > 128:
+        raise click.ClickException("The password must be between 12 and 128 characters.")
+    try:
+        password_matches = user.check_password(password)
+    except (TypeError, ValueError):
+        password_matches = False
+    if password_matches:
+        raise click.ClickException("Choose a password different from the current password.")
+
+    user.set_password(password)
+    try:
+        db.session.commit()
+    except (MongoEngineException, PyMongoError):
+        db.session.rollback()
+        raise click.ClickException(
+            "Could not save the new Admin password. Check MongoDB connectivity."
+        ) from None
+    click.echo("Admin password updated. Sign in using the new password.")
 
 
 @app.route("/logout", methods=["POST"])
@@ -2614,13 +2701,18 @@ def init_db():
             Department(name="Operations"),
             Department(name="Finance"),
         ])
+    created_admin = False
     if not User.query.filter_by(username="admin").first():
         admin = User(username="admin", role="Admin")
         admin.set_password(initial_password)
         db.session.add(admin)
-        print("Created the initial Admin account with the password configured in .env.")
+        created_admin = True
     db.session.commit()
-    print("HRMS MongoDB collections and indexes are ready.")
+    if created_admin:
+        click.echo("Created the initial Admin account.")
+    else:
+        click.echo("Admin account already exists; its password was not changed.")
+    click.echo("HRMS MongoDB collections and indexes are ready.")
 
 
 @app.errorhandler(403)

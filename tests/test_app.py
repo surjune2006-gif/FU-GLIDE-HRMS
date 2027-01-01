@@ -82,6 +82,55 @@ class HrmsRouteTests(unittest.TestCase):
         self.assertIn(b"incorrect", response.data)
         self.assertEqual(self.client.get("/").status_code, 302)
 
+    def test_login_diagnostics_do_not_log_credentials(self):
+        cases = [
+            (
+                {"username": "admin", "password": "wrong-password", "role": "Admin"},
+                "password_mismatch",
+            ),
+            (
+                {"username": "missing-user", "password": "test-password-123", "role": "Admin"},
+                "user_not_found",
+            ),
+            (
+                {"username": "admin", "password": "test-password-123", "role": "HR"},
+                "portal_mismatch",
+            ),
+        ]
+        for form_data, reason in cases:
+            with self.subTest(reason=reason), self.assertLogs("app", level="WARNING") as logs:
+                response = self.client.post("/login", data=form_data)
+            self.assertIn(b"incorrect", response.data)
+            log_output = "\n".join(logs.output)
+            self.assertIn(f"reason={reason}", log_output)
+            self.assertNotIn(form_data["username"], log_output)
+            self.assertNotIn(form_data["password"], log_output)
+
+    def test_check_admin_reports_database_and_account_health(self):
+        result = app.test_cli_runner().invoke(args=["check-admin"])
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertIn("MongoDB ping succeeded.", result.output)
+        self.assertIn("Selected database: fuglide_hrms_test", result.output)
+        self.assertIn("Role is Admin: True", result.output)
+        self.assertIn("Account is active: True", result.output)
+        self.assertIn("Password hash is present: True", result.output)
+        self.assertNotIn("test-password-123", result.output)
+
+    def test_admin_password_reset_uses_hidden_prompt_and_preserves_account(self):
+        new_password = "new-admin-password-2027"
+        result = app.test_cli_runner().invoke(
+            args=["reset-admin-password"],
+            input=f"{new_password}\n{new_password}\n",
+        )
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertIn("Admin password updated.", result.output)
+        self.assertNotIn(new_password, result.output)
+        with app.app_context():
+            admin = User.query.filter_by(username="admin").one()
+            self.assertEqual(admin.role, "Admin")
+            self.assertTrue(admin.active)
+            self.assertTrue(admin.check_password(new_password))
+
     def test_changing_credentials_replaces_old_login_and_ends_session(self):
         self.sign_in("admin", "Admin")
         response = self.client.post("/account/settings", data={
