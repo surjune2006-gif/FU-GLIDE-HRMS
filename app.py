@@ -143,6 +143,16 @@ class User(UserMixin, BaseDocument):
         return Employee.objects(id=self.employee_id).first() if self.employee_id else None
 
 
+def _password_hash_algorithm(password_hash):
+    if not isinstance(password_hash, str):
+        return "missing"
+    parts = password_hash.split("$")
+    if len(parts) != 3 or not all(parts):
+        return "invalid"
+    algorithm = parts[0].partition(":")[0]
+    return algorithm if algorithm in ("scrypt", "pbkdf2") else "other"
+
+
 class Department(BaseDocument):
     name = StringField(max_length=100, unique=True, required=True)
     description = StringField(max_length=255)
@@ -1458,11 +1468,21 @@ def login():
         ):
             failure_reason = "password_hash_missing"
         elif failure_reason is None:
+            hash_algorithm = _password_hash_algorithm(user.password_hash)
             try:
                 password_matches = user.check_password(request.form.get("password", ""))
             except (TypeError, ValueError):
+                logger.warning(
+                    "Password verification failed (result=invalid_hash, algorithm=%s).",
+                    hash_algorithm,
+                )
                 failure_reason = "password_hash_invalid"
             else:
+                logger.info(
+                    "Password verification completed (result=%s, algorithm=%s).",
+                    "matched" if password_matches else "mismatch",
+                    hash_algorithm,
+                )
                 if password_matches:
                     login_user(user)
                     session["credential_fingerprint"] = hashlib.sha256(
@@ -1527,6 +1547,9 @@ def temporary_auth_diagnostics():
         admin_exists=admin is not None,
         admin_active=bool(admin.active) if admin else None,
         admin_role_is_admin=admin.role == "Admin" if admin else None,
+        admin_password_hash_algorithm=(
+            _password_hash_algorithm(admin.password_hash) if admin else None
+        ),
     )
     response.headers["Cache-Control"] = "no-store"
     return response

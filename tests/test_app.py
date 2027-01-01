@@ -86,6 +86,9 @@ class HrmsRouteTests(unittest.TestCase):
         self.assertEqual(self.client.get("/").status_code, 302)
 
     def test_login_diagnostics_do_not_log_credentials(self):
+        with app.app_context():
+            stored_hash = User.query.filter_by(username="admin").one().password_hash
+            hash_algorithm = app_module._password_hash_algorithm(stored_hash)
         cases = [
             (
                 {"username": "admin", "password": "wrong-password", "role": "Admin"},
@@ -101,13 +104,20 @@ class HrmsRouteTests(unittest.TestCase):
             ),
         ]
         for form_data, reason in cases:
-            with self.subTest(reason=reason), self.assertLogs("app", level="WARNING") as logs:
+            with self.subTest(reason=reason), self.assertLogs("app", level="INFO") as logs:
                 response = self.client.post("/login", data=form_data)
             self.assertIn(b"incorrect", response.data)
             log_output = "\n".join(logs.output)
             self.assertIn(f"reason={reason}", log_output)
             self.assertNotIn(form_data["username"], log_output)
             self.assertNotIn(form_data["password"], log_output)
+            self.assertNotIn(stored_hash, log_output)
+            if reason == "password_mismatch":
+                self.assertIn(
+                    "Password verification completed "
+                    f"(result=mismatch, algorithm={hash_algorithm}).",
+                    log_output,
+                )
 
     def test_check_admin_reports_database_and_account_health(self):
         result = app.test_cli_runner().invoke(args=["check-admin"])
@@ -143,6 +153,9 @@ class HrmsRouteTests(unittest.TestCase):
 
     def test_auth_diagnostics_reports_only_safe_admin_and_database_status(self):
         token = "a-strong-temporary-diagnostic-token-123456"
+        with app.app_context():
+            stored_hash = User.query.filter_by(username="admin").one().password_hash
+            expected_hash_algorithm = app_module._password_hash_algorithm(stored_hash)
         with patch.dict(os.environ, {"HRMS_DIAGNOSTIC_TOKEN": token}):
             response = self.client.get(
                 "/_temporary/auth-diagnostics",
@@ -158,8 +171,9 @@ class HrmsRouteTests(unittest.TestCase):
             "admin_exists": True,
             "admin_active": True,
             "admin_role_is_admin": True,
+            "admin_password_hash_algorithm": expected_hash_algorithm,
         })
-        self.assertNotIn(b"password", response.data.lower())
+        self.assertNotIn(stored_hash.encode(), response.data)
         self.assertNotIn(token.encode(), response.data)
 
     def test_auth_diagnostics_hides_database_error_details(self):

@@ -99,9 +99,11 @@ finally {
 }
 ```
 
-On success, the JSON response reports the selected database, MongoDB ping status, and whether the admin account exists, is active, and has the `Admin` role. If MongoDB fails, the endpoint returns HTTP 503 with a generic error code; it does not return the exception details. It never returns credentials or password hashes. A missing/short token configuration disables the endpoint (HTTP 404); a missing or incorrect Bearer token returns HTTP 401. Responses are marked `Cache-Control: no-store`.
+On success, the JSON response reports the selected database, MongoDB ping status, whether the admin account exists, is active, and has the `Admin` role, plus the stored hash's algorithm family (`scrypt`, `pbkdf2`, or a safe status such as `invalid`). It never returns the hash itself or any credentials. If MongoDB fails, the endpoint returns HTTP 503 with a generic error code; it does not return exception details. A missing/short token configuration disables the endpoint (HTTP 404); a missing or incorrect Bearer token returns HTTP 401. Responses are marked `Cache-Control: no-store`.
 
 The diagnostic endpoint is read-only. It cannot create an account, reset a password, or change any MongoDB record. It also does not verify a password. If the admin is missing, check that Render points to the intended database; do not initialize or modify production data as part of this diagnostic.
+
+After a login attempt, Render logs include the password verification result and hash algorithm family, but never the username, submitted password, or hash. A `mismatch` result means that the username lookup found a record and the account was active with a matching portal before password verification ran.
 
 After troubleshooting, first remove `HRMS_DIAGNOSTIC_TOKEN` from Render and deploy. The endpoint will then return 404. Next remove the temporary `temporary_auth_diagnostics` route from `app.py` and its three endpoint tests from `tests/test_app.py`, then deploy again. Keep the route disabled until that removal is deployed. If the account is present and active but a password reset is needed, use an approved private administrative process; this endpoint deliberately cannot reset it.
 
