@@ -1436,6 +1436,29 @@ def login():
             return redirect(url_for("dashboard"))
         flash("The username, password, or portal selection is incorrect.", "danger")
     return render_template("login.html", roles=ROLES)
+@app.cli.command("check-admin")
+def check_admin():
+    try:
+        user = User.query.filter_by(username="admin").first()
+
+        if user is None:
+            print("RESULT: Admin account does not exist.")
+            return
+
+        print("Admin account found.")
+        print("Username:", user.username)
+        print("Role:", user.role)
+        print("Active:", user.active)
+        print("Password hash exists:", bool(user.password_hash))
+
+        if user.role != "Admin":
+            print("PROBLEM: Role must be Admin.")
+
+        if not user.active:
+            print("PROBLEM: Admin account is inactive.")
+
+    except Exception as error:
+        print("DATABASE CHECK FAILED:", type(error).__name__)
 
 
 @app.route("/logout", methods=["POST"])
